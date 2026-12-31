@@ -1,11 +1,22 @@
 ---
 name: process-plant-3d
-description: Turns a process flow diagram (PFD/BFD, mass balance, equipment list), plus optional reference photos of equipment or a building, into a standalone interactive 3D HTML app (Three.js) of the whole plant inside an industrial warehouse. It has a full-factory view with clickable equipment inspector, a step-by-step assembly mode, animated process-flow streams, hazard floor markings, works offline as one file and can be published as a claude.ai artifact. Use this whenever the user wants a 3D model, 3D layout, walkthrough or animated simulation of a plant, factory, refinery, smelter or process line (in Indonesian also "model 3D pabrik", "visualisasi 3D proses", "denah 3D", "pabrik dalam gudang"), or hands over a PFD and asks for HTML, Three.js, a 3D app or a presentation visual, even if they never say "3D engine" or name this skill. Not for 2D flowsheets (draw.io/PFD drawing), CAD/BIM files or single-part product renders.
+description: Turns a process flow diagram (PFD/BFD, mass balance, equipment list), plus optional photos, into an interactive 3D web app (Three.js). Two modes. Warehouse: the whole line inside one industrial hall, with clickable equipment, step-by-step assembly and animated streams, as one offline HTML file. Capstone site: a complete plant on its real terrain, with process areas, roads, pipes, a guided tour and a phone layout for a poster QR code. Use this whenever the user wants a 3D model, 3D layout, walkthrough or animated simulation of a plant, factory, refinery, smelter or process line (Indonesian: "model 3D pabrik", "visualisasi 3D proses", "denah 3D", "pabrik dalam gudang", "3D capstone", "tugas perancangan pabrik", "dashboard 3D pabrik", "pabrik di terrain asli"), or hands over a PFD and asks for HTML, Three.js, a 3D app or a presentation visual, even if they never say "3D engine" or name this skill. Not for 2D flowsheets (draw.io/PFD drawing), CAD/BIM files or single-part product renders.
 ---
 
 # Process plant → interactive 3D app
 
-The output is one HTML file: a warehouse with the process laid out as a continuous assembly line, a left panel (title block with the key PFD numbers, mode, camera, display, process simulation, equipment list), an inspector for the clicked unit, an assembly timeline, and a stream legend. A complete, tested example ships with this skill: `assets/example_plant.html` (a generic metal refinery with sample values, 7 zones, 12 assembly steps). Build every new plant by copying it and replacing its plant sections. Writing the engine again from scratch costs hours and repeats bugs that the example has already fixed.
+## 0. Pick the mode
+
+| | Warehouse | Capstone site |
+|---|---|---|
+| Use for | One line in one building, assembly story, a single file to hand over | A whole plant at a real location: capstone or final design project, poster with QR code, mine, refinery with ponds and tailings |
+| Starts from | `assets/example_plant.html` | `assets/site_starter/index.html` + `scripts/site_build.py` |
+| Install | Nothing (Three.js from CDN, or embedded for offline) | Python with numpy, scipy, Pillow; a terrain download; see the table in the reference |
+| Read | Sections 1-8 below | `references/site-capstone.md` first, then section 1 below |
+
+If the user has a site location, several process areas or a poster, choose the capstone site. If it is not clear, ask. Section 1 (numbers only from the PFD, everything else marked as an assumption) and the ask-before-download rule hold in both modes. In the capstone site mode follow the reference instead of sections 2-8; section 6 is still worth reading before you animate equipment. A site can also use a warehouse-style hall as one of its areas.
+
+The rest of this file describes the warehouse mode. The output is one HTML file: a warehouse with the process laid out as a continuous assembly line, a left panel (title block with the key PFD numbers, mode, camera, display, process simulation, equipment list), an inspector for the clicked unit, an assembly timeline, and a stream legend. A complete, tested example ships with this skill: `assets/example_plant.html` (a generic metal refinery with sample values, 7 zones, 12 assembly steps). Build every new plant by copying it and replacing its plant sections. Writing the engine again from scratch costs hours and repeats bugs that the example has already fixed.
 
 ## 1. Read the inputs and write a plant brief
 

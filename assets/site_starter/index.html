@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Plant site 3D</title>
+<!-- Starter for the capstone site mode of process-plant-3d. All content comes from data/ (scripts/site_build.py); change the plant there, the look here. -->
+<style>
+:root { --ink:#17202b; --dim:#56616e; --paper:#fff; --line:#d5dae0; --accent:#0b5c4b; --mark:#c2571a }
+* { box-sizing:border-box } body { margin:0; font:15px/1.5 "Segoe UI", system-ui, sans-serif; color:var(--ink); overflow:hidden; background:#cfdbe4 }
+canvas { position:fixed; inset:0; touch-action:none } button { font:inherit; color:inherit; cursor:pointer; background:var(--paper); border:1px solid var(--line); border-radius:6px; padding:8px 14px; min-height:40px }
+button:focus-visible { outline:3px solid var(--mark); outline-offset:2px } button.pri { background:var(--accent); border-color:var(--accent); color:#fff } button[aria-pressed=true] { background:var(--ink); color:#fff }
+#bar { position:fixed; top:12px; right:12px; display:flex; gap:8px } #attr { position:fixed; right:10px; bottom:6px; font-size:12px; color:#fff; text-shadow:0 1px 2px #000; max-width:50vw; text-align:right }
+#card { position:fixed; left:16px; top:16px; bottom:16px; width:340px; background:var(--paper); border-radius:10px; padding:20px; overflow:auto; box-shadow:0 6px 24px #0003 }
+h1 { font-size:22px; line-height:1.2; margin:0 0 4px } h2 { font-size:15px; margin:18px 0 6px } p { margin:6px 0 } .dim { color:var(--dim); font-size:13px }
+.figs { display:flex; flex-wrap:wrap; gap:14px 24px; margin:14px 0 } .figs b { display:block; font-size:21px } .figs small { font-size:13px; font-weight:400 } .figs span { font-size:13px; color:var(--dim) }
+.list { list-style:none; margin:0; padding:0 } .list button { width:100%; text-align:left; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:8px 0 } .list i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:8px }
+.prog { display:flex; gap:4px; margin-bottom:12px } .prog i { flex:1; height:4px; border-radius:2px; background:linear-gradient(90deg, var(--accent) calc(var(--k,0)*100%), var(--line) 0) } .ctl { display:flex; gap:8px; margin-top:14px }
+.pin { position:fixed; left:0; top:0; padding:3px 9px; min-height:0; font-size:13px; font-weight:600; white-space:nowrap } #err { color:#a11 }
+@media (max-width:720px) { #card { left:0; right:0; top:auto; bottom:0; width:auto; max-height:42vh; border-radius:14px 14px 0 0; padding:16px } #attr { top:62px; bottom:auto } .tour .figs { margin:8px 0 } }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="pins"></div>
+<section id="card" aria-live="polite"><p>Loading the site…</p><p id="err"></p></section>
+<div id="bar"><button id="bFlow" aria-pressed="true">Streams</button><button id="bHome">Whole site</button></div>
+<footer id="attr"></footer>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const $ = (s) => document.querySelector(s), esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const V = (x, y, z) => new THREE.Vector3(x, z, -y);   // plan (east, north, up) -> three (y up)
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches, NC = { cache: 'no-cache' };
+const get = async (f) => { const r = await fetch('data/' + f, NC); if (!r.ok) throw new Error(`data/${f}: HTTP ${r.status}. Run site_build.py and serve this folder over http`); return r; };
+
+async function start() {
+  const D = await (await get('data.json')).json(), T = D.terrain, n = T.n;
+  const [H, C] = await Promise.all([get('terrain.bin').then((r) => r.arrayBuffer()).then((b) => new Uint16Array(b)), get('cut.bin').then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b))]);
+  if (H.length !== n * n || C.length !== n * n) throw new Error('terrain files do not match data.json: run site_build.py again');
+  document.documentElement.lang = D.lang || 'en'; document.title = D.title; $('#attr').textContent = D.attribution;
+  const hAt = (x, y) => { const u = Math.min(n - 1.001, Math.max(0, (x + T.half) / T.step)), v = Math.min(n - 1.001, Math.max(0, (T.half - y) / T.step)), i = v | 0, j = u | 0, a = u - j, b = v - i, q = (r, c) => H[r * n + c];
+    return T.z0 + T.dz * ((q(i, j) * (1 - a) + q(i, j + 1) * a) * (1 - b) + (q(i + 1, j) * (1 - a) + q(i + 1, j + 1) * a) * b); };
+
+  // ---------- scene ----------
+  const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; document.body.prepend(renderer.domElement);
+  const scene = new THREE.Scene(), sky = '#cfdbe4'; scene.background = new THREE.Color(sky); scene.fog = new THREE.Fog(sky, T.half * 1.5, T.half * 5);
+  const camera = new THREE.PerspectiveCamera(45, 1, 2, T.half * 12), controls = new OrbitControls(camera, renderer.domElement); 
+  // zoom limits come from this site, not from fixed numbers; "zoom": {"min": m, "max": m} in site.json overrides them
+  const mid = D.areas.reduce((c, a) => c.add(V(a.cx, a.cy, a.z)), new THREE.Vector3()).divideScalar(D.areas.length), fit = 3.2 * Math.max(...D.areas.map((a) => V(a.cx, a.cy, a.z).distanceTo(mid) + Math.hypot(a.L, a.W) / 2));   // distance that frames every area
+  const zoom = { min: 1.5 * Math.min(...D.equipment.map((e) => Math.max(...e.size))),   // in: the smallest unit fills the view
+    max: Math.min(2 * fit, 1.7 * T.half), ...D.zoom };   // out: twice the whole-site view, but stop before the edge of the terrain shows
+  Object.assign(controls, { minDistance: zoom.min, maxDistance: zoom.max, maxPolarAngle: 1.42, enableDamping: true, dampingFactor: 0.08, zoomToCursor: true });
+  scene.add(new THREE.HemisphereLight('#ffffff', '#8b8a72', 1.6)); const sun = new THREE.DirectionalLight('#fff3df', 2.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; scene.add(sun, sun.target);
+  let dirty = true; const redraw = () => { dirty = true; }; controls.addEventListener('change', redraw);
+  const M = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...o }), add = (geo, mat, p, parent = scene) => { const m = new THREE.Mesh(geo, mat); m.position.copy(p); m.castShadow = m.receiveShadow = true; parent.add(m); return m; };
+
+  { // terrain: one vertex per grid cell, dug or filled ground tinted as bare soil
+    const pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2), col = new Float32Array(n * n * 3), idx = new Uint32Array((n - 1) ** 2 * 6), wild = new THREE.Color(T.photo ? '#ffffff' : '#6f8a57'), soil = new THREE.Color(T.photo ? '#d9b48c' : '#a98660');
+    for (let i = 0, k = 0; i < n; i++) for (let j = 0; j < n; j++, k++) { pos.set([-T.half + j * T.step, T.z0 + H[k] * T.dz, -T.half + i * T.step], k * 3); uv.set([j / (n - 1), 1 - i / (n - 1)], k * 2); (C[k] ? soil : wild).toArray(col, k * 3); }
+    for (let i = 0, q = 0; i < n - 1; i++) for (let j = 0; j < n - 1; j++, q += 6) { const a = i * n + j; idx.set([a, a + n, a + 1, a + 1, a + n, a + n + 1], q); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
+    const map = T.photo ? new THREE.TextureLoader().load('data/terrain.jpg', redraw) : null; if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; }
+    const m = add(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, map }), new THREE.Vector3()); m.castShadow = false;
+  }
+  for (const r of D.roads || []) { // ribbon a little above the carved bench
+    const P = r.pts, pos = [], idx = []; P.forEach(([x, y, z], k) => { const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * r.w / 2, ny = (b[0] - a[0]) / l * r.w / 2;
+      pos.push(...V(x + nx, y + ny, z + 0.25).toArray(), ...V(x - nx, y - ny, z + 0.25).toArray()); if (k) idx.push(2 * k - 2, 2 * k - 1, 2 * k, 2 * k, 2 * k - 1, 2 * k + 1); });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); add(g, M(r.color || '#3f4348', { side: THREE.DoubleSide }), new THREE.Vector3()).castShadow = false; }
+  if (D.trees.length) { const g = new THREE.ConeGeometry(4, 12, 6); g.translate(0, 6, 0); const t = new THREE.InstancedMesh(g, M('#3f6b35', { flatShading: true }), D.trees.length), o = new THREE.Object3D();
+    D.trees.forEach(([x, y], k) => { o.position.copy(V(x, y, hAt(x, y) - 0.5)); o.scale.setScalar(0.7 + ((k * 7919) % 100) / 140); o.rotation.y = k; o.updateMatrix(); t.setMatrixAt(k, o.matrix); }); t.castShadow = true; scene.add(t); }
+
+  // ---------- areas and equipment: placeholder solids until data has "model" (GLB, y up, origin = pad centre, floor = 0) ----------
+  const areas = {}, units = {}, hit = [];
+  for (const a of D.areas) { const g = new THREE.Group(); g.position.copy(V(a.cx, a.cy, a.z)); g.rotation.y = THREE.MathUtils.degToRad(a.ang); scene.add(g); areas[a.id] = { ...a, g };
+    add(new THREE.BoxGeometry(a.L, 0.5, a.W), M('#b9b6ae'), new THREE.Vector3(0, 0.05, 0), g).castShadow = false;
+    if (a.model) new GLTFLoader().load(a.model, (m) => { m.scene.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; }); g.add(m.scene); hit.push(m.scene); redraw(); }, undefined, () => console.error('model not found: ' + a.model)); }
+  for (const e of D.equipment) { const a = areas[e.area], [l, w, h] = e.size; const holder = new THREE.Object3D(); holder.position.set(e.u, 0.3, -e.v); a.g.add(holder); units[e.tag] = { ...e, h, holder };
+    if (!a.model) { const m = add(e.shape === 'tank' ? new THREE.CylinderGeometry(l / 2, l / 2, h, 28) : new THREE.BoxGeometry(l, h, w), M(e.color || (e.pump ? '#2a6fb0' : '#8fa3a8'), { metalness: 0.25 }), new THREE.Vector3(0, h / 2, 0), holder); m.userData.tag = e.tag; hit.push(m); } }
+  scene.updateMatrixWorld(true);
+
+  // ---------- streams: up to rack level, along the pad axes, over whatever stands in between, down again ----------
+  const tex = (() => { const c = document.createElement('canvas'); c.width = 128; c.height = 1; const x = c.getContext('2d'); for (let i = 0; i < 128; i++) { x.globalAlpha = i < 34 ? 0.2 : i < 100 ? 0.2 + 0.8 * ((i - 34) / 66) ** 1.6 : i < 110 ? 1 : 0.2; x.fillStyle = '#fff'; x.fillRect(i, 0, 1, 1); } return c; })();
+  const boxes = D.equipment.map((e) => { const b = new THREE.Box3(), u = units[e.tag], [l, w, h] = e.size; for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [0, h]) b.expandByPoint(u.holder.localToWorld(new THREE.Vector3(i * l / 2, k, j * w / 2))); return b; });
+  const flows = D.streams.map((s, k) => {
+    const A = units[s.src], B = units[s.dst], side = (U, W) => { const p = U.holder.worldToLocal(W.holder.getWorldPosition(new THREE.Vector3())), [l, w] = U.size;   // leave from the side that faces the other unit, not from the middle of the shell
+      const q = Math.abs(p.x) / l > Math.abs(p.z) / w ? new THREE.Vector3(Math.sign(p.x) * (l / 2 + 0.6), 0, 0) : new THREE.Vector3(0, 0, Math.sign(p.z) * (w / 2 + 0.6)); q.y = Math.min(U.h * 0.6, 4); return U.holder.localToWorld(q); };
+    const a = side(A, B), b = side(B, A), ga = areas[A.area].g, la = ga.worldToLocal(a.clone()), lb = ga.worldToLocal(b.clone()), mid = ga.localToWorld(new THREE.Vector3(lb.x, la.y, la.z)), plan = A.area === B.area ? [a, mid, b] : [a, b], pts = [];
+    for (let i = 1; i < plan.length; i++) { const L = Math.max(1, Math.ceil(Math.hypot(plan[i].x - plan[i - 1].x, plan[i].z - plan[i - 1].z) / 4)); for (let j = i > 1 ? 1 : 0; j <= L; j++) pts.push(plan[i - 1].clone().lerp(plan[i], j / L)); }
+    const need = pts.map((p) => { let y = hAt(p.x, -p.z) + 5 + (k % 3) * 0.8; for (const q of boxes) if (p.x > q.min.x - 1 && p.x < q.max.x + 1 && p.z > q.min.z - 1 && p.z < q.max.z + 1) y = Math.max(y, q.max.y + 1.5); return y; });
+    const top = pts.map((p, i) => new THREE.Vector3(p.x, Math.max(...need.slice(Math.max(0, i - 6), i + 7)), p.z)), path = new THREE.CurvePath(), all = [a, ...top, b].filter((p, i, q) => !i || p.distanceTo(q[i - 1]) > 0.01);
+    for (let i = 1; i < all.length; i++) path.add(new THREE.LineCurve3(all[i - 1], all[i]));
+    const len = path.getLength(), seg = Math.ceil(len / 2), r = 0.45, color = D.types[s.type].color; add(new THREE.TubeGeometry(path, seg, r, 8), M(color, { metalness: 0.3 }), new THREE.Vector3());
+    // moving marker: a second tube that grows with camera distance, or it is 1 px wide in the tour views
+    const g = new THREE.TubeGeometry(path, seg, r * 1.25, 8), ctr = new Float32Array(g.attributes.position.count * 3); for (let i = 0, q = 0; i <= seg; i++) { const c = path.getPointAt(i / seg); for (let j = 0; j <= 8; j++, q += 3) c.toArray(ctr, q); } g.setAttribute('ctr', new THREE.BufferAttribute(ctr, 3));
+    const tx = new THREE.CanvasTexture(tex); tx.wrapS = THREE.RepeatWrapping; tx.repeat.x = Math.max(1, Math.round(len / 12)); const mat = new THREE.MeshBasicMaterial({ map: tx, color, transparent: true, depthWrite: false, fog: false });
+    mat.onBeforeCompile = (sh) => { sh.vertexShader = 'attribute vec3 ctr;\n' + sh.vertexShader.replace('#include <begin_vertex>', 'float kk = clamp(distance((modelMatrix * vec4(ctr, 1.0)).xyz, cameraPosition) * 0.008, 1.0, 14.0); vec3 transformed = ctr + (position - ctr) * kk;'); };
+    const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.renderOrder = 3; scene.add(m); return { s, m, tx }; });
+  let flowOn = true, only = null; const showFlows = () => { flows.forEach((f) => { f.m.visible = flowOn && (!only || only.includes(f.s.id)); }); $('#bFlow').setAttribute('aria-pressed', flowOn); redraw(); };
+
+  // ---------- camera: fly, and keep the target in the part of the window that the card leaves free ----------
+  let move = null; const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
+  const frame = () => { const w = innerWidth, h = innerHeight, c = $('#card').getBoundingClientRect(), phone = w <= 720; camera.aspect = w / h; camera.setViewOffset(w, h, phone ? 0 : -c.right / 2, phone ? c.height / 2 : 0, w, h); renderer.setSize(w, h); redraw(); };
+  function fly(target, dist, ms = 2200) { const portrait = camera.aspect < 0.8 ? 1.5 : 1, to = new THREE.Spherical(dist * portrait, 0.95, new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target)).theta + 0.35), from = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+    move = { t0: performance.now(), ms: still ? 1 : ms, a: controls.target.clone(), b: target.clone(), from, to }; }
+  const spot = (o) => (o.tag ? units[o.tag].holder : areas[o.area].g).getWorldPosition(new THREE.Vector3());
+
+  // ---------- card: site, area, unit, tour ----------
+  const figs = (L) => L?.length ? `<div class="figs">${L.map(([v, u, l]) => `<div><b>${esc(v)} <small>${esc(u)}</small></b><span>${esc(l)}</span></div>`).join('')}</div>` : '', card = (html, tour) => { $('#card').innerHTML = html; $('#card').classList.toggle('tour', !!tour); $('#card').scrollTop = 0; frame(); };
+  const flowList = (L) => L.length ? `<ul class="list">${L.map((s) => `<li><i style="background:${esc(D.types[s.type].color)};display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:8px"></i><b>${esc(s.src)} → ${esc(s.dst)}</b> ${esc(s.name)}, ${esc(s.rate)}</li>`).join('')}</ul>` : '';
+  const buttons = (sel, fn) => document.querySelectorAll(sel).forEach((b) => { b.onclick = () => fn(b.dataset.k); });
+  function site() { tour.on = false; only = null; showFlows(); 
+    card(`<h1>${esc(D.title)}</h1><p class="dim">${esc(D.subtitle)}</p>${figs(D.kpi)}${D.stops.length ? '<button class="pri" id="go">Follow the process</button>' : ''}<h2>Areas</h2><ul class="list">${D.areas.map((a) => `<li><button data-k="${esc(a.id)}">${esc(a.id)}. ${esc(a.name)}</button></li>`).join('')}</ul>
+      <h2>Streams</h2><ul class="list">${Object.values(D.types).map((t) => `<li><i style="background:${esc(t.color)}"></i>${esc(t.name)}</li>`).join('')}</ul>${D.assumptions?.length ? `<h2>Assumptions</h2>${D.assumptions.map((t) => `<p class="dim">${esc(t)}</p>`).join('')}` : ''}`);
+    if ($('#go')) $('#go').onclick = startTour; buttons('#card .list button', area); fly(mid, Math.min(fit, zoom.max), 2600); }
+  function area(id) { tour.on = false; const a = areas[id], tags = D.equipment.filter((e) => e.area === id); only = D.streams.filter((s) => units[s.src].area === id || units[s.dst].area === id).map((s) => s.id); showFlows();
+    card(`<button id="up">← Whole site</button><h1 style="margin-top:14px">${esc(a.name)}</h1><p class="dim">Pad ${a.L} × ${a.W} m at ${a.z} m</p><h2>Equipment</h2><ul class="list">${tags.map((e) => `<li><button data-k="${esc(e.tag)}">${esc(e.tag)} ${esc(e.name)}</button></li>`).join('')}</ul>`); $('#up').onclick = site; buttons('#card .list button', unit); fly(spot({ area: id }), Math.max(a.L, a.W) * 1.5); }
+  function unit(tag) { tour.on = false; const e = units[tag], I = D.streams.filter((s) => s.dst === tag), O = D.streams.filter((s) => s.src === tag); only = [...I, ...O].map((s) => s.id); showFlows();
+    card(`<button id="up">← ${esc(areas[e.area].name)}</button><h1 style="margin-top:14px">${esc(e.name)}</h1><p class="dim">${esc(tag)}</p>${(e.data || []).map(([k, v]) => `<p>${esc(k)}: <b>${esc(v)}</b></p>`).join('')}${I.length ? '<h2>In</h2>' + flowList(I) : ''}${O.length ? '<h2>Out</h2>' + flowList(O) : ''}`); $('#up').onclick = () => area(e.area); fly(spot({ tag }), Math.max(Math.max(...e.size) * 4, Math.min(areas[e.area].L, areas[e.area].W) * 0.4)); }
+  const tour = { on: false, play: true, i: 0, el: 0, dwell: 11000 };
+  function step(i) { const N = D.stops.length, wrap = i >= N, s = D.stops[tour.i = (i + N) % N]; tour.el = 0; only = s.streams || []; showFlows();
+    card(`<div class="prog">${D.stops.map((_, k) => `<i style="--k:${k < tour.i ? 1 : 0}"></i>`).join('')}</div><p class="dim">Step ${tour.i + 1} of ${N}</p><h1>${esc(s.title)}</h1><p>${esc(s.text)}</p>${figs(s.figs)}${flowList(D.streams.filter((x) => only.includes(x.id)))}${s.note ? `<p class="dim">${esc(s.note)}</p>` : ''}
+      <div class="ctl"><button id="pv" aria-label="Previous step">‹</button><button id="pl"></button><button id="nx" aria-label="Next step">›</button><button id="ex">Exit</button></div>`, true);
+    const lab = () => { $('#pl').textContent = tour.play ? 'Pause' : 'Play'; }; lab(); $('#pv').onclick = () => step(tour.i - 1); $('#nx').onclick = () => step(tour.i + 1); $('#pl').onclick = () => { tour.play = !tour.play; lab(); }; $('#ex').onclick = site;
+    fly(spot(s), s.dist || 300, wrap ? 4200 : 2600); }   // last step -> first is the longest trip, so it flies slower
+  const startTour = () => { tour.on = true; tour.play = !still; step(0); };
+
+  const pins = D.areas.map((a) => { const b = document.createElement('button'); b.className = 'pin'; b.textContent = a.name; b.onclick = () => area(a.id); $('#pins').append(b); return { b, p: spot({ area: a.id }).add(new THREE.Vector3(0, 22, 0)) }; });
+  $('#bHome').onclick = site; $('#bFlow').onclick = () => { flowOn = !flowOn; showFlows(); };
+  const ray = new THREE.Raycaster(); let down = null; renderer.domElement.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; move = null; });
+  renderer.domElement.addEventListener('pointerup', (e) => { if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; ray.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera); const h = ray.intersectObjects(hit, true)[0]; if (h?.object.userData.tag) unit(h.object.userData.tag); });
+  addEventListener('resize', frame);
+
+  let last = performance.now(); const tick = (now, force) => { const dt = Math.min(100, now - last); last = now;
+    if (move) { const t = Math.min(1, (now - move.t0) / move.ms), e = ease(t), s = new THREE.Spherical(Math.exp(THREE.MathUtils.lerp(Math.log(move.from.radius), Math.log(move.to.radius), e)), THREE.MathUtils.lerp(move.from.phi, move.to.phi, e), THREE.MathUtils.lerp(move.from.theta, move.to.theta, e)); controls.target.lerpVectors(move.a, move.b, e); camera.position.setFromSpherical(s).add(controls.target); if (t === 1) move = null; dirty = true; }
+    if (tour.on) { if (tour.play && !move) tour.el += dt; $('#card .prog')?.children[tour.i]?.style.setProperty('--k', Math.min(1, tour.el / tour.dwell)); if (tour.el >= tour.dwell) step(tour.i + 1); }
+    if (flowOn && !still) { for (const f of flows) if (f.m.visible) f.tx.offset.x = -(now / 4000) % 1; dirty = true; }
+    if (!move) { const q = controls.target, k = T.half * 0.85, x = q.x, z = q.z; q.x = Math.max(-k, Math.min(k, x)); q.z = Math.max(-k, Math.min(k, z)); camera.position.x += q.x - x; camera.position.z += q.z - z; }   // panning stops before the edge of the map
+    controls.update(); if (dirty || force) { dirty = false; const g = hAt(camera.position.x, -camera.position.z) + Math.min(3, zoom.min / 2); if (camera.position.y < g) camera.position.y = g;
+      camera.near = controls.getDistance() / 100; camera.updateProjectionMatrix();   // near plane follows the zoom: a small fixed one makes roads flicker from far away
+      const R = Math.min(T.half, controls.getDistance() * 0.9), k = sun.shadow.camera; sun.target.position.copy(controls.target); sun.position.copy(controls.target).add(new THREE.Vector3(-0.5, 0.9, 0.45).multiplyScalar(R * 3)); k.left = k.bottom = -R; k.right = k.top = R; k.near = 1; k.far = R * 7; k.updateProjectionMatrix();
+      renderer.render(scene, camera); for (const { b, p } of pins) { const q = p.clone().project(camera), on = !tour.on && q.z < 1 && Math.abs(q.x) < 1 && Math.abs(q.y) < 1; b.style.display = on ? '' : 'none'; if (on) b.style.transform = `translate(${(q.x + 1) / 2 * innerWidth}px,${(1 - q.y) / 2 * innerHeight}px) translate(-50%,-100%)`; } } };
+  camera.position.copy(V(0, -T.half, T.z0 + T.half * 1.3)); controls.target.copy(V(0, 0, hAt(0, 0))); site();
+  window.__site = { THREE, D, scene, camera, controls, flows, units, areas, tour, step, startTour, area, unit, site, tick, hAt };   // test handle
+  renderer.setAnimationLoop((t) => tick(t));
+}
+start().catch((e) => { console.error(e); $('#err').textContent = e.message; });
+</script>
+</body>
+</html>
